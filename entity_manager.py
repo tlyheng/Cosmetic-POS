@@ -131,8 +131,8 @@ class CustomerManager(QWidget):
         for b in (self.btn_add, self.btn_edit, self.btn_del, self.btn_refresh):
             btns.addWidget(b)
         layout.addLayout(btns)
-        self.tbl = QTableWidget(0, 4)
-        self.tbl.setHorizontalHeaderLabels(["ID","Name","Phone","Email"])
+        self.tbl = QTableWidget(0, 5)
+        self.tbl.setHorizontalHeaderLabels(["ID","Name","Phone","Email","Points"])
         self.tbl.setStyleSheet("""
             QTableWidget {
                 background-color: white;
