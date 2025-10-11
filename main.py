@@ -81,13 +81,13 @@ class MainWindow(QMainWindow):
             }
         """)
         
-        # Always add POS tab
+        # Both admin and cashier see POS and Customers
         tabs.addTab(POSTab(self.db), "Point of Sale")
+        tabs.addTab(CustomerManager(self.db), "Customers")
         
-        # Role-based tabs
+        # Only admin sees Products and Reports
         if user_info[2] == "admin":
             tabs.addTab(ProductManager(self.db), "Products")
-            tabs.addTab(CustomerManager(self.db), "Customers")
             tabs.addTab(ReportsTab(self.db), "Reports")
         
         layout.addWidget(tabs)
