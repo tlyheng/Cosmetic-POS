@@ -130,8 +130,8 @@ class POSTab(QWidget):
         self.lbl_total.setStyleSheet("font-weight: bold; color: #8B7B8B; font-size: 16px;")
         self.paid = QLineEdit()
         self.paid.setPlaceholderText("Paid amount")
-        self.customer = QLineEdit()
-        self.customer.setPlaceholderText("Customer ID (optional)")
+        self.customer_phone = QLineEdit()
+        self.customer_phone.setPlaceholderText("Customer Phone (for loyalty points)")
         self.btn_checkout = QPushButton("Checkout")
         self.btn_checkout.setStyleSheet("""
             QPushButton {
@@ -145,7 +145,7 @@ class POSTab(QWidget):
                 background: #7A6A7A;
             }
         """)
-        for w in (self.lbl_total, self.paid, self.customer, self.btn_checkout):
+        for w in (self.lbl_total, self.paid, self.customer_phone, self.btn_checkout):
             pay.addWidget(w)
         right_layout.addLayout(pay)
         
@@ -242,18 +242,43 @@ class POSTab(QWidget):
         except ValueError:
             QMessageBox.warning(self, "Paid", "Paid amount invalid")
             return
-        cust = self.customer.text().strip()
-        customerid = int(cust) if cust else None
+        
+        # Get customer by phone number
+        phone = self.customer_phone.text().strip()
+        customerid = None
+        customer_name = None
+        current_points = 0
+        
+        if phone:
+            customer = self.db.find_customer_by_phone(phone)
+            if customer:
+                customerid = customer[0]
+                customer_name = customer[1]
+                current_points = customer[2]
+            else:
+                QMessageBox.warning(self, "Customer Not Found", 
+                    f"No customer found with phone: {phone}\n\nPlease check the Customers tab to add them first.")
+                return
+        
         if not self.cart:
             QMessageBox.warning(self, "Cart", "Cart is empty")
             return
+        
         items = [{"productid": it["productid"], "qty": it["qty"], "unitprice": it["unitprice"]} for it in self.cart]
         try:
-            saleid, total, change = self.db.checkout(items, customerid, paid)
-            QMessageBox.information(self, "Done", f"Sale #{saleid}\nTotal: {total:.2f}\nChange: {change:.2f}")
+            saleid, total, change, points_earned = self.db.checkout(items, customerid, paid)
+            msg = f"Sale #{saleid}\nTotal: ${total:.2f}\nChange: ${change:.2f}"
+            if customerid:
+                new_points = current_points + points_earned
+                msg += f"\n\n Loyalty Reward "
+                msg += f"\nCustomer: {customer_name}"
+                msg += f"\nPoints Earned: +{points_earned}"
+                msg += f"\nTotal Points: {new_points}"
+            QMessageBox.information(self, "Success", msg)
             self.cart.clear()
             self.refresh_cart()
             self.paid.clear()
+            self.customer_phone.clear()
             self.search_products()
         except Exception as e:
             QMessageBox.critical(self, "Checkout error", str(e))
