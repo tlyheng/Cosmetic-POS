@@ -48,16 +48,17 @@ class DatabaseManager:
                 stock INTEGER NOT NULL DEFAULT 0
             );""")
             
-            # Customer table
+            # Customer table with loyalty points
             cur.execute("""
             CREATE TABLE IF NOT EXISTS Customer(
                 customerid INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
                 phone TEXT UNIQUE,
-                email TEXT
+                email TEXT,
+                points INTEGER NOT NULL DEFAULT 0
             );""")
             
-            # Sale table
+            # Sale table with points earned
             cur.execute("""
             CREATE TABLE IF NOT EXISTS Sale(
                 saleid INTEGER PRIMARY KEY,
@@ -66,6 +67,7 @@ class DatabaseManager:
                 total REAL NOT NULL,
                 paid REAL NOT NULL,
                 change REAL NOT NULL,
+                points_earned INTEGER DEFAULT 0,
                 FOREIGN KEY(customerid) REFERENCES Customer(customerid)
                     ON UPDATE CASCADE ON DELETE SET NULL
             );""")
@@ -85,15 +87,30 @@ class DatabaseManager:
                     ON UPDATE CASCADE ON DELETE RESTRICT
             );""")
             
-            # Create default users if no users exist
-            count = cur.execute("SELECT COUNT(*) FROM User;").fetchone()[0]
-            if count == 0:
+            # Add points column to existing Customer table if missing
+            try:
+                cur.execute("SELECT points FROM Customer LIMIT 1;")
+            except sqlite3.OperationalError:
+                cur.execute("ALTER TABLE Customer ADD COLUMN points INTEGER NOT NULL DEFAULT 0;")
+            
+            # Add points_earned to existing Sale table if missing
+            try:
+                cur.execute("SELECT points_earned FROM Sale LIMIT 1;")
+            except sqlite3.OperationalError:
+                cur.execute("ALTER TABLE Sale ADD COLUMN points_earned INTEGER DEFAULT 0;")
+            
+            # Create default users if they don't exist
+            admin_exists = cur.execute("SELECT COUNT(*) FROM User WHERE username='admin';").fetchone()[0]
+            if admin_exists == 0:
                 admin_hash = hashlib.sha256("admin123".encode()).hexdigest()
-                cashier_hash = hashlib.sha256("cashier123".encode()).hexdigest()
                 cur.execute(
                     "INSERT INTO User(username, password_hash, role) VALUES(?,?,?);",
                     ("admin", admin_hash, "admin")
                 )
+
+            cashier_exists = cur.execute("SELECT COUNT(*) FROM User WHERE username='cashier';").fetchone()[0]
+            if cashier_exists == 0:
+                cashier_hash = hashlib.sha256("cashier123".encode()).hexdigest()
                 cur.execute(
                     "INSERT INTO User(username, password_hash, role) VALUES(?,?,?);",
                     ("cashier", cashier_hash, "cashier")
@@ -139,11 +156,11 @@ class DatabaseManager:
 
     # Customer operations
     def list_customers(self):
-        return self.query_all("SELECT customerid, name, phone, email FROM Customer ORDER BY customerid DESC;")
+        return self.query_all("SELECT customerid, name, phone, email, points FROM Customer ORDER BY customerid DESC;")
 
     def add_customer(self, name, phone, email):
         return self.execute(
-            "INSERT INTO Customer(name, phone, email) VALUES(?,?,?);",
+            "INSERT INTO Customer(name, phone, email, points) VALUES(?,?,?,0);",
             (name, phone, email),
         )
 
@@ -155,6 +172,19 @@ class DatabaseManager:
 
     def delete_customer(self, customerid):
         self.execute("DELETE FROM Customer WHERE customerid=?;", (customerid,))
+    
+    def get_customer_points(self, customerid):
+        """Get customer's current points"""
+        rows = self.query_all("SELECT points FROM Customer WHERE customerid=?;", (customerid,))
+        return rows[0][0] if rows else 0
+    
+    def find_customer_by_phone(self, phone):
+        """Find customer by phone number and return (customerid, name, points)"""
+        rows = self.query_all(
+            "SELECT customerid, name, points FROM Customer WHERE phone=?;",
+            (phone,)
+        )
+        return rows[0] if rows else None
 
     # POS operations
     def find_product_by_barcode(self, barcode):
@@ -180,11 +210,14 @@ class DatabaseManager:
             if paid < total:
                 raise ValueError("Paid amount is less than total")
             change = round(paid - total, 2)
+            
+            # Calculate loyalty points: 1 point per $1 spent
+            points_earned = int(total)
 
-            # Insert sale
+            # Insert sale with points
             saleid = cur.execute(
-                "INSERT INTO Sale(saledate, customerid, total, paid, change) VALUES(?,?,?,?,?);",
-                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), customerid, total, paid, change)
+                "INSERT INTO Sale(saledate, customerid, total, paid, change, points_earned) VALUES(?,?,?,?,?,?);",
+                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), customerid, total, paid, change, points_earned)
             ).lastrowid
 
             # Insert sale items and update stock
@@ -198,7 +231,15 @@ class DatabaseManager:
                     "UPDATE Product SET stock = stock - ? WHERE productid=?;",
                     (it["qty"], it["productid"])
                 )
-            return saleid, total, change
+            
+            # Update customer points if customerid is provided
+            if customerid:
+                cur.execute(
+                    "UPDATE Customer SET points = points + ? WHERE customerid=?;",
+                    (points_earned, customerid)
+                )
+            
+            return saleid, total, change, points_earned
 
     # Dashboard / Report queries
     def dashboard_metrics(self, fromdate: str, todate: str):
